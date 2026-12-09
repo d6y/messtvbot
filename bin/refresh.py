@@ -356,6 +356,18 @@ def copy_site_assets(repo_dir: Path, kiosk_dir: Path) -> None:
             if item.is_file():
                 shutil.copyfile(item, admin_dest / item.name)
 
+    # The slide editor and its vendored libraries (files only, no tests).
+    editor_src = web_src / "editor"
+    if editor_src.exists():
+        for sub in (editor_src, editor_src / "vendor"):
+            if not sub.is_dir():
+                continue
+            dest = kiosk_dir / "editor" / sub.relative_to(editor_src)
+            dest.mkdir(parents=True, exist_ok=True)
+            for item in sub.iterdir():
+                if item.is_file():
+                    shutil.copyfile(item, dest / item.name)
+
 
 def _relative_or_none(path: Path, kiosk_dir: Path, ts: object, label: str) -> str | None:
     try:

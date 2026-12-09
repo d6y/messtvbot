@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Make a slide</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="editor.css">
+  <script src="vendor/qrcode.js"></script>
+  <script type="module" src="editor.js"></script>
+</head>
+<body class="editor">
+  <header class="bar">
+    <h1>Make a slide</h1>
+    <div class="bar-actions">
+      <button id="undo" type="button" disabled>Undo</button>
+      <span id="save-status" class="save-status" aria-live="polite"></span>
+      <button id="go-live" type="button" class="primary">Make live</button>
+    </div>
+  </header>
+
+  <p id="message" class="message" hidden></p>
+
+  <main id="app" class="layout" hidden>
+    <section class="work">
+      <div class="toolbar">
+        <button type="button" data-add="text">+ Text</button>
+        <button type="button" id="add-image">+ Image</button>
+        <button type="button" data-add="box">+ Box</button>
+        <button type="button" data-add="qr">+ QR</button>
+        <input id="file-pick" type="file" accept="image/png,image/jpeg,image/gif,image/webp" hidden>
+      </div>
+
+      <div id="start-from" class="start-from" hidden>
+        <h2>Start from an earlier slide</h2>
+        <div id="start-list" class="start-list"></div>
+      </div>
+
+      <div id="page-wrap" class="page-wrap">
+        <div id="page" class="page">
+          <canvas id="canvas"></canvas>
+          <div id="overlay" class="overlay" tabindex="-1"></div>
+        </div>
+      </div>
+      <p class="under-page">
+        <span>1920 × 1080</span>
+        <a id="download" href="#" download="slide.png">Download PNG</a>
+      </p>
+    </section>
+
+    <aside id="panel" class="panel"></aside>
+  </main>
+</body>
+</html>

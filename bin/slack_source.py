@@ -8,6 +8,7 @@ client. Imported by refresh.py; also unit-tested directly.
 from __future__ import annotations
 
 import dateparser
+import designs
 import fcntl
 import html
 import json
@@ -514,6 +515,7 @@ def build_help_text(cfg: SlackConfig, posted_at_dt: datetime) -> str:
         f"To remove at a different time: reply `remove now` or, for example, "
         f"`remove {example_remove_at:%-d %b}`, `remove tomorrow`, etc.\n\n"
         "To see what's on the display now: send `list` as a new message.\n\n"
+        "To design a slide with text, pictures and QR codes: send `new slide` as a new message.\n\n"
         "For a live event: post one image with the text `take over` (or "
         "`take over for 2 hours`, `take over until 10pm`) to show only that image, "
         "for 1 hour by default. A new takeover replaces the current one.\n\n"
@@ -704,7 +706,7 @@ class SlackAPI(Protocol):
     def channel_name(self, channel_id: str) -> str: ...
     def download(self, url: str, dest_path: Path) -> None: ...
     def post_message(self, channel: str, text: str, thread_ts: str | None = None,
-                     reply_broadcast: bool = False, blocks: list[dict] | None = None) -> None: ...
+                     reply_broadcast: bool = False, blocks: list[dict] | None = None) -> str | None: ...
     def auth_test(self) -> str: ...
     def workspace_url(self) -> str: ...
 
@@ -800,7 +802,8 @@ class SlackWebAPI:
         Path(dest_path).write_bytes(data)
 
     def post_message(self, channel: str, text: str, thread_ts: str | None = None,
-                     reply_broadcast: bool = False, blocks: list[dict] | None = None) -> None:
+                     reply_broadcast: bool = False, blocks: list[dict] | None = None) -> str | None:
+        """Post a message and return its ts (None if Slack gave none)."""
         params = {"channel": channel, "text": text}
         if thread_ts:
             params["thread_ts"] = thread_ts
@@ -808,7 +811,7 @@ class SlackWebAPI:
                 params["reply_broadcast"] = "true"
         if blocks is not None:
             params["blocks"] = json.dumps(blocks)
-        self._call("chat.postMessage", params)
+        return self._call("chat.postMessage", params).get("ts")
 
     def auth_test(self) -> str:
         payload = self._call("auth.test", {})
@@ -1422,6 +1425,93 @@ def is_help_reply(text: str) -> bool:
     return bool(HELP_REPLY_RE.match(stripped))
 
 
+NEW_SLIDE_RE = re.compile(r"^new slide\.?$", re.IGNORECASE)
+
+DRAFT_REPLY_TEXT = "Here's your slide. Edit it, then make it live when you're happy."
+
+
+def is_new_slide(text: str | None) -> bool:
+    """True for exactly `new slide` (any case, optional full stop)."""
+    return bool(NEW_SLIDE_RE.match((text or "").strip()))
+
+
+def build_draft_reply(cfg: SlackConfig, design_id: str) -> str:
+    """The thread reply for a draft slide: a line of text and the Edit,
+    Make live and Copy links."""
+    base = f"{cfg.server_url}/editor"
+    quoted = urllib.parse.quote(design_id, safe="")
+    links = [
+        f"<{base}/?id={quoted}|Edit>",
+        f"<{base}/live.html?id={quoted}|Make live>",
+        f"<{base}/copy.html?id={quoted}|Copy to a new slide>",
+    ]
+    return DRAFT_REPLY_TEXT + "\n" + "\n".join(f"\u2022 {link}" for link in links)
+
+
+def build_until_text(remove_at: datetime, now: datetime) -> str:
+    """For example "On the display until 14 Aug 2026 09:00 (in 30 days)"."""
+    local = remove_at.astimezone(LOCAL_TZ)
+    return f"On the display until {local:%-d %b %Y %H:%M} ({_describe_interval(remove_at, now)})"
+
+
+def resolve_author(api: SlackAPI, user_id: str | None) -> str:
+    """A poster's display name, as ingest_message shows it."""
+    if not user_id:
+        return "Unknown"
+    try:
+        return api.user_name(user_id)
+    except SlackAPIError as exc:
+        log.error("Failed to resolve Slack user name for %s: %s", user_id, exc)
+        return user_id
+
+
+def build_draft_entry(ts: str, design_id: str, author: str, author_id: str | None,
+                      posted_at: datetime) -> dict:
+    """A state entry for a slide that is still a draft (not on the display)."""
+    return {
+        "ts": ts, "posted_at": posted_at.isoformat(timespec="seconds"), "kind": "attachment",
+        "status": "draft", "design_id": design_id, "author": author, "author_id": author_id,
+        "text": "", "local_files": [], "file_ids": [], "remove_at": None, "remove_reason": None,
+    }
+
+
+def create_draft_slide(cfg: SlackConfig, state: dict, kiosk_dir: Path, msg: dict, now: datetime,
+                       api: SlackAPI, audit_path: Path) -> None:
+    """Handle a top-level `new slide`: make a design and a draft entry and
+    reply in the thread with the links."""
+    ts = msg["ts"]
+    posted_at = datetime.fromtimestamp(float(ts), tz=timezone.utc)
+    design_id = designs.create_design(kiosk_dir)
+    author = resolve_author(api, msg.get("user"))
+    state[ts] = build_draft_entry(ts, design_id, author, msg.get("user"), posted_at)
+    append_audit(audit_path, {
+        "at": now.isoformat(timespec="seconds"), "ts": ts, "author": author,
+        "kind": "attachment", "action": "draft", "summary": "new slide",
+    })
+    _post_safe(api, cfg.channel, build_draft_reply(cfg, design_id), thread_ts=ts)
+
+
+def expire_stale_drafts(cfg: SlackConfig, state: dict, kiosk_dir: Path, now: datetime) -> bool:
+    """Delete the design of each draft not edited for ttl_days and mark it
+    expired. Returns True if any changed."""
+    changed = False
+    for entry in state.values():
+        if entry.get("status") != "draft":
+            continue
+        stamp = designs.design_updated_at(kiosk_dir, entry.get("design_id", "")) or entry.get("posted_at")
+        try:
+            last = datetime.fromisoformat(stamp)
+        except (TypeError, ValueError):
+            continue
+        if last.tzinfo is None:
+            last = last.replace(tzinfo=timezone.utc)
+        if last + timedelta(days=cfg.ttl_days) <= now:
+            designs.delete_design(kiosk_dir, entry.get("design_id", ""))
+            entry["status"] = "expired"
+            changed = True
+    return changed
+
+
 def apply_help_reply(cfg: SlackConfig, state: dict, parent_ts: str, reply: dict, now: datetime,
                       api: SlackAPI, audit_path: Path) -> None:
     """Reply in-thread with the same help text a fresh 'help' message gets
@@ -1481,6 +1571,9 @@ def handle_realtime_event(cfg: SlackConfig, state: dict, source_dir: Path, event
             return False
         if ts in state:
             return False
+        if not event.get("bot_id") and is_new_slide(event.get("text")):
+            create_draft_slide(cfg, state, source_dir.parent, event, now, api, audit_path)
+            return True
         ingest_message(cfg, state, source_dir, event, now, api, audit_path)
         return True
 
@@ -1494,10 +1587,17 @@ def handle_realtime_event(cfg: SlackConfig, state: dict, source_dir: Path, event
     if event.get("bot_id"):
         return False
     entry = state.get(thread_ts)
-    if entry is None or entry["status"] != "active":
+    if entry is None:
         return False
     before = dict(entry)
-    if is_help_reply(event.get("text", "")):
+    if is_new_slide(event.get("text")) and "design_id" in entry:
+        # Asked again inside a slide's thread: point at the help text,
+        # whatever state the slide is in.
+        apply_help_reply(cfg, state, thread_ts, event, now, api, audit_path)
+        return entry != before
+    if entry["status"] != "active":
+        return False
+    if is_help_reply(event.get("text", "")) or is_new_slide(event.get("text")):
         apply_help_reply(cfg, state, thread_ts, event, now, api, audit_path)
     else:
         apply_reply_command(cfg, state, thread_ts, event, now, api, audit_path)
@@ -1534,12 +1634,18 @@ def poll_slack(cfg: SlackConfig, state: dict, source_dir: Path, now: datetime, a
         ts = msg.get("ts")
         if not ts or ts in state:
             continue
+        if not msg.get("bot_id") and is_new_slide(msg.get("text")):
+            create_draft_slide(cfg, state, source_dir.parent, msg, now, api, audit_path)
+            continue
         ingest_message(cfg, state, source_dir, msg, now, api, audit_path)
 
-    for ts, entry in state.items():
-        if entry["status"] != "active":
+    for ts, entry in list(state.items()):
+        if entry["status"] != "active" and not (entry["status"] in ("draft", "cancelled", "expired")
+                                                 and "design_id" in entry):
             continue
         msg = messages_by_ts.get(ts)
+        if msg is None and entry["status"] != "active":
+            continue  # only help is read on these, and only while in the window
         if msg is not None:
             latest_reply = msg.get("latest_reply")
             if not msg.get("reply_count"):
@@ -1566,8 +1672,10 @@ def poll_slack(cfg: SlackConfig, state: dict, source_dir: Path, now: datetime, a
             if parsed is not None:
                 command = parsed
                 winning_reply = reply
-            if is_help_reply(reply.get("text", "")):
+            if is_help_reply(reply.get("text", "")) or is_new_slide(reply.get("text", "")):
                 help_reply = reply
+        if entry["status"] != "active":
+            command = None  # only help is answered on a slide that is not live
         if command is not None:
             apply_reply_command(cfg, state, ts, winning_reply, now, api, audit_path)
         if help_reply is not None:
@@ -1579,6 +1687,7 @@ def poll_slack(cfg: SlackConfig, state: dict, source_dir: Path, now: datetime, a
     # actually be older than the TTL in production. Excluding just-added
     # entries here avoids any accidental same-tick expiry from a
     # clock/timestamp mismatch.
+    expire_stale_drafts(cfg, state, source_dir.parent, now)
     sweep_target = {ts: entry for ts, entry in state.items() if ts in pre_existing_ts}
     previously_active = {ts for ts, entry in sweep_target.items() if entry["status"] == "active"}
     expired_files = sweep_expired(sweep_target, now)

@@ -25,6 +25,27 @@ need to be addressable on the public internet.
 
 Slides remove `KIOSK_SLACK_TTL_DAYS` (30 by default), or when removed via a thread reply or the admin page.
 
+## Slide editor (`new slide`)
+
+Posting `new slide` in the channel makes a draft. The bot replies in its thread
+with three links: **Edit**, **Make live** and **Copy to a new slide**. The editor
+(plain JavaScript in `web/editor/`) builds a slide from text, images, boxes and QR
+codes. The Make live page has a **Put it on the TV** button, which puts the saved
+PNG on the display for `KIOSK_SLACK_TTL_DAYS`. Editing a live slide changes only the
+draft until you press **Update the TV**, which keeps the removal date. Removing a
+live slide keeps its design, so Edit and Copy still work. A draft nobody touches for
+`KIOSK_SLACK_TTL_DAYS` is deleted.
+
+- The kiosk's own server serves the editor at `/editor/`. The links use
+  `KIOSK_SERVER_URL`, so people must be on the kiosk's network and the server needs
+  `KIOSK_BIND_HOST=0.0.0.0`.
+- `/editor/` has no Basic Auth. The random design id in the link is the only key.
+- Designs live in `KIOSK_DIR/designs/<id>/` (`design.json`, `slide.png`, uploads).
+  Of `data/`, the server serves only `manifest.json`.
+- The QR encoder is vendored (qrcode-generator, MIT) in `web/editor/vendor/`. There is
+  no npm and no build step.
+- JS tests: `node --test 'web/editor/tests/*.test.js'`
+
 **End users** (people posting to Slack): see the
 [user guide](https://d6y.github.io/messtvbot/) (`docs/` in this repo) --
 introduction, commands, FAQ. That site isn't live until GitHub Pages is
@@ -266,7 +287,7 @@ bin/serve.sh
 
 ```
 bin/        socket_listener.py (real-time Slack ingestion, production), refresh.py (manual/debug poll+render+manifest), slack_source.py (Slack ingestion), serve.sh, admin_server.py
-web/        the kiosk webpage (index.html, style.css, app.js), admin/ (no-auth admin page)
+web/        the kiosk webpage (index.html, style.css, app.js), admin/ (no-auth admin page), editor/ (slide editor)
 kiosk/      browser launch scripts + Pi autostart entry
 systemd/    Pi: user service/timer units
 launchd/    Mac: optional background agents

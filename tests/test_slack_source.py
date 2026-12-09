@@ -3203,5 +3203,129 @@ class HandleRealtimeEventTests(unittest.TestCase):
         self.assertEqual(len(api.posted_messages), 1)
 
 
+class NewSlideTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp_dir = Path(tempfile.mkdtemp())
+        self.source_dir = self.tmp_dir / "source"
+        self.source_dir.mkdir()
+        self.now = datetime(2026, 8, 1, tzinfo=timezone.utc)
+        self.cfg = ms.SlackConfig(token="xoxb-test", channel="C1", ttl_days=30,
+                                  server_url="http://kiosk:8420")
+        self.audit_path = self.tmp_dir / "audit.jsonl"
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp_dir, ignore_errors=True)
+
+    def _poll(self, messages, state=None, replies=None, api=None):
+        api = api or FakeSlackAPI(messages=messages, replies_by_ts=replies, user_names={"U1": "Jane"})
+        state = ms.poll_slack(self.cfg, state if state is not None else {}, self.source_dir,
+                              self.now, api, audit_path=self.audit_path)
+        return state, api
+
+    def test_new_slide_creates_a_draft_and_replies_with_three_links(self):
+        state, api = self._poll([{"ts": "100.1", "text": "new slide", "user": "U1"}])
+        entry = state["100.1"]
+        self.assertEqual(entry["status"], "draft")
+        self.assertEqual(entry["author"], "Jane")
+        self.assertEqual(entry["local_files"], [])
+        did = entry["design_id"]
+        self.assertTrue(ms.designs.design_exists(self.tmp_dir, did))
+        self.assertEqual(len(api.posted_messages), 1)
+        post = api.posted_messages[0]
+        self.assertEqual(post["thread_ts"], "100.1")
+        self.assertIn("Here's your slide. Edit it, then make it live when you're happy.", post["text"])
+        self.assertIn(f"<http://kiosk:8420/editor/?id={did}|Edit>", post["text"])
+        self.assertIn(f"<http://kiosk:8420/editor/live.html?id={did}|Make live>", post["text"])
+        self.assertIn(f"<http://kiosk:8420/editor/copy.html?id={did}|Copy to a new slide>", post["text"])
+
+    def test_command_variants(self):
+        for text in ("New Slide", "NEW SLIDE.", "  new slide  "):
+            self.assertTrue(ms.is_new_slide(text), text)
+        for text in ("new slides", "new slide please", "a new slide", "new slide!", ""):
+            self.assertFalse(ms.is_new_slide(text), text)
+
+    def test_other_text_is_not_a_draft(self):
+        state, _ = self._poll([{"ts": "100.1", "text": "new slide please", "user": "U1"}])
+        self.assertEqual(state["100.1"]["status"], "active")
+
+    def test_realtime_new_slide_creates_a_draft(self):
+        api = FakeSlackAPI(user_names={"U1": "Jane"})
+        state = {}
+        changed = ms.handle_realtime_event(self.cfg, state, self.source_dir,
+                                           {"ts": "100.1", "text": "new slide.", "user": "U1"},
+                                           self.now, api, self.audit_path)
+        self.assertTrue(changed)
+        self.assertEqual(state["100.1"]["status"], "draft")
+
+    def test_new_slide_reply_on_a_draft_gets_help_in_both_paths(self):
+        state, api = self._poll([{"ts": "100.1", "text": "new slide", "user": "U1"}])
+        api.posted_messages.clear()
+        reply = {"ts": "100.2", "thread_ts": "100.1", "text": "new slide", "user": "U2"}
+        ms.handle_realtime_event(self.cfg, state, self.source_dir, reply, self.now, api, self.audit_path)
+        self.assertEqual(len(api.posted_messages), 1)
+        self.assertIn("admin interface", api.posted_messages[0]["text"])
+        # And the poll path, on a cancelled slide with a design.
+        state["100.1"]["status"] = "cancelled"
+        state["100.1"].pop("help_reply_ts")
+        api2 = FakeSlackAPI(messages=[{"ts": "100.1", "reply_count": 1, "latest_reply": "100.2"}],
+                            replies_by_ts={"100.1": [reply]})
+        ms.poll_slack(self.cfg, state, self.source_dir, self.now, api2, audit_path=self.audit_path)
+        self.assertEqual(len(api2.posted_messages), 1)
+        self.assertIn("admin interface", api2.posted_messages[0]["text"])
+
+    def test_untouched_draft_expires_and_its_files_go(self):
+        state, _ = self._poll([{"ts": "100.1", "text": "new slide", "user": "U1"}])
+        did = state["100.1"]["design_id"]
+        path = ms.designs.design_path(self.tmp_dir, did) / "design.json"
+        data = json.loads(path.read_text())
+        data["updated_at"] = self.now.isoformat()
+        path.write_text(json.dumps(data))
+        later = self.now + timedelta(days=31)
+        api = FakeSlackAPI(messages=[{"ts": "100.1"}])
+        ms.poll_slack(self.cfg, state, self.source_dir, later, api, audit_path=self.audit_path)
+        self.assertEqual(state["100.1"]["status"], "expired")
+        self.assertFalse(ms.designs.design_exists(self.tmp_dir, did))
+
+    def test_draft_without_a_design_expires_from_posted_at(self):
+        state = {"100.1": ms.build_draft_entry("100.1", "x" * 22, "Jane", "U1",
+                                                datetime(2026, 6, 1, tzinfo=timezone.utc))}
+        ms.poll_slack(self.cfg, state, self.source_dir, self.now, FakeSlackAPI(), audit_path=self.audit_path)
+        self.assertEqual(state["100.1"]["status"], "expired")
+
+    def test_recently_edited_draft_stays(self):
+        state, _ = self._poll([{"ts": "100.1", "text": "new slide", "user": "U1"}])
+        did = state["100.1"]["design_id"]
+        later = self.now + timedelta(days=31)
+        stamp = (later - timedelta(days=1)).isoformat()
+        path = ms.designs.design_path(self.tmp_dir, did) / "design.json"
+        data = json.loads(path.read_text())
+        data["updated_at"] = stamp
+        path.write_text(json.dumps(data))
+        ms.poll_slack(self.cfg, state, self.source_dir, later, FakeSlackAPI(messages=[{"ts": "100.1"}]),
+                      audit_path=self.audit_path)
+        self.assertEqual(state["100.1"]["status"], "draft")
+        self.assertTrue(ms.designs.design_exists(self.tmp_dir, did))
+
+    def test_remove_in_a_live_slides_thread_keeps_the_design(self):
+        did = ms.designs.create_design(self.tmp_dir)
+        png = self.source_dir / "100.1.png"
+        png.write_bytes(b"png")
+        state = {"100.1": {"ts": "100.1", "status": "active", "kind": "attachment", "text": "",
+                           "author": "Jane", "posted_at": "2026-07-30T00:00:00+00:00",
+                           "remove_at": "2026-08-29T00:00:00+00:00", "remove_reason": "ttl",
+                           "local_files": [str(png)], "file_ids": [], "design_id": did}}
+        api = FakeSlackAPI(messages=[{"ts": "100.1", "reply_count": 1, "latest_reply": "100.2"}],
+                           replies_by_ts={"100.1": [{"ts": "100.2", "text": "remove now", "user": "U2"}]})
+        ms.poll_slack(self.cfg, state, self.source_dir, self.now, api, audit_path=self.audit_path)
+        self.assertEqual(state["100.1"]["status"], "cancelled")
+        self.assertFalse(png.exists())
+        self.assertTrue(ms.designs.design_exists(self.tmp_dir, did))
+
+    def test_until_text(self):
+        at = datetime(2026, 8, 14, 8, 0, tzinfo=timezone.utc)
+        self.assertEqual(ms.build_until_text(at, self.now),
+                         "On the display until 14 Aug 2026 09:00 (in 13 days)")
+
+
 if __name__ == "__main__":
     unittest.main()

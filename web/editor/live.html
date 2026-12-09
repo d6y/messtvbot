@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Put this slide on the TV</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="editor.css">
+  <script type="module">
+    import { initLive } from './pages.js';
+    initLive();
+  </script>
+</head>
+<body class="simple">
+  <main>
+    <h1 id="heading">Put this slide on the TV?</h1>
+    <img id="preview" class="preview" alt="The slide" hidden>
+    <p id="note" class="note" hidden></p>
+    <div class="actions">
+      <button id="go" type="button" class="primary" hidden>Put it on the TV</button>
+      <a id="edit" href="./">Edit</a>
+    </div>
+  </main>
+</body>
+</html>

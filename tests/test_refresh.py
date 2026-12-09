@@ -639,6 +639,21 @@ class CopySiteAssetsTests(unittest.TestCase):
         self.assertTrue((kiosk_dir / "admin" / "index.html").exists())
         self.assertTrue((kiosk_dir / "admin" / "admin.js").exists())
 
+    def test_copy_site_assets_copies_editor_and_vendor_but_not_tests(self):
+        repo_dir = self.tmp_dir / "repo"
+        editor = repo_dir / "web" / "editor"
+        (editor / "vendor").mkdir(parents=True)
+        (editor / "tests").mkdir()
+        (editor / "index.html").write_text("page")
+        (editor / "vendor" / "qrcode.js").write_text("qr")
+        (editor / "tests" / "design.test.js").write_text("test")
+        kiosk_dir = self.tmp_dir / "kiosk-data"
+        kiosk_dir.mkdir()
+        refresh.copy_site_assets(repo_dir, kiosk_dir)
+        self.assertEqual((kiosk_dir / "editor" / "index.html").read_text(), "page")
+        self.assertEqual((kiosk_dir / "editor" / "vendor" / "qrcode.js").read_text(), "qr")
+        self.assertFalse((kiosk_dir / "editor" / "tests").exists())
+
 
 if __name__ == "__main__":
     unittest.main()

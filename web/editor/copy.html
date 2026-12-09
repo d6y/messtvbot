@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Copy this slide</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="editor.css">
+  <script type="module">
+    import { initCopy } from './pages.js';
+    initCopy();
+  </script>
+</head>
+<body class="simple">
+  <main>
+    <h1 id="heading">Copy this slide?</h1>
+    <img id="preview" class="preview" alt="The slide" hidden>
+    <p id="note" class="note" hidden></p>
+    <div class="actions">
+      <button id="go" type="button" class="primary" hidden>Make a copy</button>
+      <a id="edit" href="./">Edit the original</a>
+    </div>
+  </main>
+</body>
+</html>

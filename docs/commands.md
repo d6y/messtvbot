@@ -7,12 +7,13 @@ nav: commands
 
 # Commands
 
-There are three:
+There are four:
 
 
 1. `remove` in message's thread to remove it or schedule removal.
 2. `list` in a new message on its own, to see what's on the display.
 3. `help` in a new message on its own, or a reply in a message's thread.
+4. `new slide` in a new message on its own, to design a slide.
 
 {:.lede}
 
@@ -89,6 +90,35 @@ Post `list` as a new message on its own (`what's on` works too) and the bot repl
 - a link to the original message, which is where you'd reply `remove`.
 
 The `list` message itself is never shown on the display. It has to be the whole message: a notice that merely starts with "What's on…" or "List of…" is shown normally.
+
+## Designing a slide
+
+Post `new slide` as a new message on its own. The bot replies in its thread with three links:
+
+- **Edit** opens the editor.
+- **Make live** opens a page with your slide and a **Put it on the TV** button.
+- **Copy to a new slide** makes a new slide with the same contents.
+
+In the editor you can:
+
+- add **text** (font, size, colour, bold, italic, alignment);
+- add **images** from your device;
+- add **boxes** with a fill, border and rounded corners;
+- add **QR codes** for a link or some text;
+- set the **background** to a colour or a picture;
+- drag, resize, reorder and delete things, and undo.
+
+Your work saves as you go. You need to be on the kiosk's network to open the links.
+
+**Making it live.** Press **Put it on the TV**. The bot replies in the thread to say when it comes down, as for any post.
+
+**Updating.** Open **Edit** again and make changes. They stay off the display until you press **Update the TV** on the editor or the Make live page. The removal date stays the same.
+
+**Copying.** Press **Make a copy** on the Copy page. The bot posts a new message in the channel with its own links.
+
+**Removing.** Reply `remove` in the slide's thread, exactly as for any other post (see above). The design is kept, so you can still edit it and put it back on the TV.
+
+A slide you start but never edit again is deleted after the usual length of time.
 
 ## Getting help
 

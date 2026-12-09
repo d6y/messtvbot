@@ -60,6 +60,24 @@ But `remove now` schedules it for immediate removal.
 </div>
 
 <div class="faq-item" markdown="1">
+### How do I make a slide with a picture, boxes or a QR code?
+
+Post `new slide` as a new message. The bot replies with an **Edit** link that opens the slide editor. See [Commands](commands.html).
+</div>
+
+<div class="faq-item" markdown="1">
+### The Edit link doesn't open. Why?
+
+The editor lives on the kiosk's own network. Check you're on that network and try again.
+</div>
+
+<div class="faq-item" markdown="1">
+### I changed my slide and the display didn't change. Why not?
+
+Changes to a slide that's already on the TV stay in the editor until you press **Update the TV**. Open the **Make live** link from the bot's reply and press it there.
+</div>
+
+<div class="faq-item" markdown="1">
 ### Something seems broken — who do I ask?
 
 Post `help` as a new message, or reply `help` in a message's thread, to find out who.
